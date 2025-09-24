@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Admin Dashboard | VoteSecure</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        /* Minimal modal styles (you can keep your existing style.css rules) */
+        .inline-form { display: inline; }
+        .warning { color: #ff4500; font-weight: bold; margin-right: 10px; }
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.7); }
+        .modal-content { background-color: #fff; margin: 5% auto; padding: 20px; border-radius: 5px; width: 90%; max-width: 600px; }
+        .close { color: #aaa; float: right; font-size: 28px; font-weight: bold; cursor: pointer; }
+        .close:hover { color: #000; }
+        #face-video { background: #000; width: 100%; max-height: 360px; object-fit: cover; border-radius: 4px; }
+        #face-canvas { width: 100%; display: none; border-radius: 4px; }
+        .capture-feedback { margin-top: 10px; font-weight: 600; }
+        .error-message { margin-top: 10px; color: red; }
+        .btn { padding: 8px 12px; border-radius: 6px; cursor: pointer; }
+        .btn-primary { background: #1976d2; color: white; border: none; }
+    </style>
+</head>
+<body>
+    <div class="dashboard-container">
+        <div class="sidebar">
+            <h2 class="logo">VoteSecure</h2>
+            <nav>
+                <ul>
+                    <li><a href="#results" class="active">Results</a></li>
+                    <li><a href="#user-management">User Management</a></li>
+                    <li><a href="#analytics">Analytics</a></li>
+                    <li><a href="{{ url_for('logout') }}" class="logout">Logout</a></li>
+                </ul>
+            </nav>
+        </div>
+
+        <div class="main-content">
+            {% with messages = get_flashed_messages() %}
+                {% if messages %}
+                    <div class="alert">
+                        {% for message in messages %}
+                            <p>{{ message }}</p>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <div class="stats-cards">
+                <div class="card">
+                    <h3>Total Votes</h3>
+                    <div class="stat-value">{{ total_votes }}</div>
+                </div>
+
+                <div class="card">
+                    <h3>Leading Candidate</h3>
+                    <div class="stat-value">{{ leading_candidate }}</div>
+                </div>
+
+                <div class="card">
+                    <h3>Voter Turnout</h3>
+                    <div class="progress-bar">
+                        <div class="progress" style="width: {{ turnout_percentage }}%;"></div>
+                    </div>
+                    <div class="stat-value">{{ "%.2f"|format(turnout_percentage) }}% turnout</div>
+                </div>
+            </div>
+
+            <div class="vote-distribution card">
+                <h3>Vote Distribution</h3>
+                {% for candidate in vote_distribution %}
+                <div class="candidate-votes">
+                    <div class="candidate-name">{{ candidate.name }}</div>
+                    <div class="vote-bar-container">
+                        <div class="vote-bar" style="width: {% if total_votes > 0 %}{{ (candidate.votes / total_votes * 100)|round }}{% else %}0{% endif %}%;"></div>
+                    </div>
+                    <div class="vote-count">{{ candidate.votes }} votes</div>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div id="user-management" class="user-management card">
+                <h3>User Management</h3>
+
+                <div class="add-user-form">
+                    <h4>Add New User</h4>
+                    <form action="{{ url_for('create_user') }}" method="POST" enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <div class="form-group">
+                            <label for="username">Username</label>
+                            <input type="text" id="username" name="username" placeholder="Username" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="password">Password</label>
+                            <input type="password" id="password" name="password" placeholder="Password" required>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary">Create User</button>
+                    </form>
+                </div>
+
+                <div class="existing-users">
+                    <h4>Existing Users</h4>
+                    <ul class="user-list">
+                        {% for user in users %}
+                        <li>
+                            {{ user.username }}
+                            {% if not user.face_registered %}
+                            <span class="warning">(Face not registered)</span>
+                            <button class="register-face-btn btn" data-userid="{{ user._id }}">Register Face</button>
+                            {% endif %}
+                            <form action="{{ url_for('delete_user', user_id=user._id) }}" method="POST" class="inline-form">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <button type="submit" class="delete-btn">Delete</button>
+                            </form>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+
+                <!-- Face Registration Modal -->
+                <div id="face-registration-modal" class="modal" aria-hidden="true">
+                    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="registerFaceTitle">
+                        <span class="close" title="Close">&times;</span>
+                        <h4 id="registerFaceTitle">Register User Face</h4>
+                        <div id="face-camera-container">
+                            <video id="face-video" autoplay playsinline></video>
+                            <canvas id="face-canvas"></canvas>
+                            <div>
+                                <button type="button" id="face-capture-btn" class="btn">Capture</button>
+                                <button type="button" id="face-retake-btn" class="btn" style="display:none;">Retake</button>
+                            </div>
+                            <div id="face-error" class="error-message" style="display:none;"></div>
+                        </div>
+                        <form id="face-registration-form" action="{{ url_for('register_face') }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" id="register-user-id" name="user_id">
+                            <input type="hidden" id="register-face-image" name="face_image">
+                            <button type="submit" id="submit-face-btn" class="btn btn-primary" disabled>Register Face</button>
+                        </form>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- Inline JS: (You can move this to static/js/dashboard.js and include it instead) -->
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const modal = document.getElementById('face-registration-modal');
+        const userList = document.querySelector('.user-list');
+        const closeBtn = document.querySelector('.close');
+        const faceVideo = document.getElementById('face-video');
+        const faceCanvas = document.getElementById('face-canvas');
+        const faceCaptureBtn = document.getElementById('face-capture-btn');
+        const faceRetakeBtn = document.getElementById('face-retake-btn');
+        const registerUserIdInput = document.getElementById('register-user-id');
+        const registerFaceImageInput = document.getElementById('register-face-image');
+        const submitFaceBtn = document.getElementById('submit-face-btn');
+        const faceError = document.getElementById('face-error');
+
+        let stream = null;
+        let captured = false;
+
+        // Event delegation for Register Face buttons
+        userList && userList.addEventListener('click', function (e) {
+            const target = e.target;
+            if (target && target.matches('.register-face-btn')) {
+                const userId = target.getAttribute('data-userid');
+                openFaceModal(userId);
+            }
+        });
+
+        function openFaceModal(userId) {
+            registerUserIdInput.value = userId || '';
+            registerFaceImageInput.value = '';
+            submitFaceBtn.disabled = true;
+            faceError.style.display = 'none';
+            captured = false;
+            faceCanvas.style.display = 'none';
+            faceVideo.style.display = 'block';
+            faceCaptureBtn.textContent = 'Capture';
+            faceRetakeBtn.style.display = 'none';
+            modal.style.display = 'block';
+            modal.setAttribute('aria-hidden', 'false');
+
+            // start camera
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 640 },
+                        height: { ideal: 480 },
+                        facingMode: "user"
+                    },
+                    audio: false
+                }).then(function (videoStream) {
+                    stream = videoStream;
+                    try {
+                        faceVideo.srcObject = stream;
+                        faceVideo.play().catch(err => console.warn('Video play warning:', err));
+                    } catch (err) {
+                        faceVideo.src = window.URL.createObjectURL(stream);
+                    }
+                }).catch(function (err) {
+                    console.error('Error accessing webcam:', err);
+                    faceError.textContent = 'Camera access denied or not available. Please check permissions.';
+                    faceError.style.display = 'block';
+                    faceCaptureBtn.disabled = true;
+                });
+            } else {
+                faceError.textContent = "Browser doesn't support camera access. Use a modern browser.";
+                faceError.style.display = 'block';
+                faceCaptureBtn.disabled = true;
+            }
+        }
+
+        // Close modal helper
+        function closeModal() {
+            modal.style.display = 'none';
+            modal.setAttribute('aria-hidden', 'true');
+            // stop stream
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            // reset
+            registerUserIdInput.value = '';
+            registerFaceImageInput.value = '';
+            submitFaceBtn.disabled = true;
+            faceVideo.style.display = 'block';
+            faceCanvas.style.display = 'none';
+            faceError.style.display = 'none';
+            captured = false;
+        }
+
+        // Close button
+        closeBtn && closeBtn.addEventListener('click', function () {
+            closeModal();
+        });
+
+        // click outside modal to close
+        window.addEventListener('click', function (event) {
+            if (event.target === modal) {
+                closeModal();
+            }
+        });
+
+        // Capture / Recapture
+        faceCaptureBtn && faceCaptureBtn.addEventListener('click', function () {
+            if (!stream) {
+                faceError.textContent = 'Camera is not active. Please allow camera access.';
+                faceError.style.display = 'block';
+                return;
+            }
+
+            try {
+                // set canvas size
+                const w = faceVideo.videoWidth || 640;
+                const h = faceVideo.videoHeight || 480;
+                faceCanvas.width = w;
+                faceCanvas.height = h;
+
+                const ctx = faceCanvas.getContext('2d');
+                ctx.drawImage(faceVideo, 0, 0, w, h);
+                const dataUrl = faceCanvas.toDataURL('image/jpeg', 0.9);
+                registerFaceImageInput.value = dataUrl;
+
+                // UI updates
+                faceVideo.style.display = 'none';
+                faceCanvas.style.display = 'block';
+                captured = true;
+                submitFaceBtn.disabled = false;
+                faceRetakeBtn.style.display = 'inline-block';
+                faceCaptureBtn.textContent = 'Captured ✓';
+                faceError.style.display = 'none';
+            } catch (err) {
+                console.error('Capture error:', err);
+                faceError.textContent = 'Failed to capture image. Try again.';
+                faceError.style.display = 'block';
+            }
+        });
+
+        // Retake handler
+        faceRetakeBtn && faceRetakeBtn.addEventListener('click', function () {
+            registerFaceImageInput.value = '';
+            submitFaceBtn.disabled = true;
+            captured = false;
+            faceCanvas.style.display = 'none';
+            faceVideo.style.display = 'block';
+            faceCaptureBtn.textContent = 'Capture';
+            faceRetakeBtn.style.display = 'none';
+            faceError.style.display = 'none';
+        });
+
+        // On form submit: ensure an image was captured, then stop camera and allow submit
+        const faceForm = document.getElementById('face-registration-form');
+        faceForm && faceForm.addEventListener('submit', function (e) {
+            if (!registerFaceImageInput.value) {
+                e.preventDefault();
+                faceError.textContent = 'Please capture a clear face image before submitting.';
+                faceError.style.display = 'block';
+                return;
+            }
+
+            // Disable submit button to prevent double submit and stop camera
+            submitFaceBtn.disabled = true;
+            submitFaceBtn.textContent = 'Registering...';
+
+            if (stream) {
+                try {
+                    stream.getTracks().forEach(track => track.stop());
+                } catch (err) {
+                    console.warn('Error stopping stream:', err);
+                }
+                stream = null;
+            }
+
+            // Form will submit normally (server will redirect on success)
+        });
+
+    }); // DOMContentLoaded
+    </script>
+</body>
+</html>

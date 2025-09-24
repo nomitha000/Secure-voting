@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login | VoteSecure</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <div class="login-card">
+            <h1 class="title">VoteSecure</h1>
+            <p class="subtitle">Sign in to access the system</p>
+            
+            {% with messages = get_flashed_messages() %}
+                {% if messages %}
+                    <div class="alert">
+                        {% for message in messages %}
+                            <p>{{ message }}</p>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+            
+            <form action="{{ url_for('login') }}" method="POST" enctype="multipart/form-data">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" name="username" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="face_image">Face Verification (Required)</label>
+                    <div id="camera-container">
+                        <video id="video" width="100%" height="auto" autoplay></video>
+                        <canvas id="canvas" style="display:none;"></canvas>
+                        <button type="button" id="capture-btn" class="btn">Capture</button>
+                        <div id="capture-status" style="color: red; margin-top: 5px; display: none;">Face image captured!</div>
+                    </div>
+                    <input type="hidden" id="face_image" name="face_image">
+                </div>
+                
+                <button type="submit" id="submit-btn" class="btn btn-primary">Sign In</button>
+                <div id="loading" style="display:none; text-align:center; margin-top:10px;">
+                    <p>Verifying face... Please wait</p>
+                </div>
+                
+                <script>
+                    document.querySelector('form').addEventListener('submit', function(e) {
+                        if (!document.getElementById('face_image').value) {
+                            e.preventDefault();
+                            document.getElementById('camera-error').textContent = 'Please capture your face image first';
+                            document.getElementById('camera-error').style.display = 'block';
+                            return;
+                        }
+                        
+                        document.getElementById('submit-btn').disabled = true;
+                        document.getElementById('loading').style.display = 'block';
+                    });
+                </script>
+            </form>
+            
+            <div class="footer">
+                <p>&copy; 2023 VoteSecure. All rights reserved.</p>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // Face capture functionality
+        document.addEventListener('DOMContentLoaded', function() {
+            const video = document.getElementById('video');
+            const canvas = document.getElementById('canvas');
+            const captureBtn = document.getElementById('capture-btn');
+            const faceImageInput = document.getElementById('face_image');
+            
+            const cameraContainer = document.getElementById('camera-container');
+            const captureStatus = document.getElementById('capture-status');
+            let stream = null;
+            
+            // Add error message container
+            const errorContainer = document.createElement('div');
+            errorContainer.id = 'camera-error';
+            errorContainer.style.color = 'red';
+            errorContainer.style.marginTop = '10px';
+            errorContainer.style.display = 'none';
+            cameraContainer.appendChild(errorContainer);
+            
+            // Access webcam with better settings
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                // Check if we're using localhost (more secure context)
+                const isLocalhost = window.location.hostname === 'localhost';
+                if (!isLocalhost) {
+                    console.warn("Not using localhost. Camera access may be restricted. Consider using localhost instead of 127.0.0.1");
+                }
+                
+                navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        width: { ideal: 640 },
+                        height: { ideal: 480 },
+                        facingMode: "user"
+                    } 
+                })
+                .then(function(videoStream) {
+                    stream = videoStream;
+                    video.srcObject = stream;
+                    
+                    // Add event listener for when video is ready
+                    video.onloadedmetadata = function() {
+                        video.play().catch(e => {
+                            console.error("Error playing video:", e);
+                            showError("Error displaying camera feed. Please refresh the page.");
+                        });
+                    };
+                    
+                    // Add error event listener for video element
+                    video.onerror = function() {
+                        showError("Error with video playback. Please refresh and try again.");
+                    };
+                    
+                    captureBtn.disabled = false;
+                })
+                .catch(function(error) {
+                    console.error("Error accessing webcam:", error);
+                    if (error.name === 'NotAllowedError') {
+                        showError("Camera access denied. Please check your browser permissions and allow camera access.");
+                    } else if (error.name === 'NotFoundError') {
+                        showError("No camera detected. Please connect a camera and refresh.");
+                    } else if (error.name === 'NotReadableError') {
+                        showError("Camera is in use by another application. Please close other apps using your camera.");
+                    } else if (error.name === 'OverconstrainedError') {
+                        showError("Camera doesn't meet requirements. Trying with default settings...");
+                        // Try again with minimal constraints
+                        navigator.mediaDevices.getUserMedia({ video: true })
+                            .then(function(videoStream) {
+                                stream = videoStream;
+                                video.srcObject = stream;
+                                video.play();
+                                captureBtn.disabled = false;
+                                errorContainer.style.display = 'none';
+                            })
+                            .catch(e => showError("Could not access camera with default settings."));
+                    } else {
+                        showError("Camera error: " + error.message + ". Try using localhost instead of 127.0.0.1");
+                    }
+                    captureBtn.disabled = true;
+                });
+            } else {
+                showError("Your browser doesn't support camera access. Please use a modern browser like Chrome, Firefox, or Edge.");
+                captureBtn.disabled = true;
+            }
+            
+            function showError(message) {
+                errorContainer.textContent = message;
+                errorContainer.style.display = 'block';
+            }
+            
+            // Capture image with validation
+            captureBtn.addEventListener('click', function() {
+                if (!video.srcObject) {
+                    showError("Camera not available. Please check permissions and refresh.");
+                    return;
+                }
+                
+                try {
+                    const context = canvas.getContext('2d');
+                    canvas.width = video.videoWidth || 640;
+                    canvas.height = video.videoHeight || 480;
+                    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    
+                    // Convert to base64 and set as form value (with proper MIME type)
+                    const imageData = canvas.toDataURL('image/jpeg', 0.9);
+                    faceImageInput.value = imageData;
+                    
+                    // Show captured image
+                    video.style.display = 'none';
+                    canvas.style.display = 'block';
+                    captureBtn.textContent = 'Recapture';
+                    captureStatus.textContent = 'Face captured! Click Sign In to continue.';
+                    captureStatus.style.color = 'green';
+                    captureStatus.style.display = 'block';
+                    
+                    // Hide any error messages
+                    errorContainer.style.display = 'none';
+                } catch (error) {
+                    console.error("Error capturing image:", error);
+                    showError("Failed to capture image. Please try again.");
+                }
+            });
+        });
+    </script>
+</body>
+</html>
